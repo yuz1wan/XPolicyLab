@@ -103,9 +103,11 @@ evaluation is deliberately unavailable, not a passed test.
 - C modes freeze four 32-step candidates (42–45); fixed-action video seed42;
   C0 still computes predictions/scores and chooses0; C1-demo uses three-head
   within-pool standardization, mean aggregation and first-index ties.
-- Action normalization corrects the experimental predictor's state-statistics
-  bug; numerical parity with that buggy predictor is **not claimed**. Real
-  actor/committee compatibility and C-group GPU parity remain release gates.
+- Fixed-action normalization preserves the experimental
+  `action_inner.normalize(raw)` call, including its directional state-statistics
+  behavior. The deployment-only action-statistics change was reverted to keep
+  the old comparison protocol. CPU helper parity is checked; real actor/committee
+  compatibility and full C-group GPU parity remain release gates.
 - Reset clears observation/request/cache state but never changes fixed seeds.
   Server identity binds the task/run/mode/resources/source/frame/frequency;
   diagnostics are request-associated files, not a control extension.

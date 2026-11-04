@@ -1,0 +1,126 @@
+# OpenWAM_YAM_C — YAMFT inference-only adapter
+
+Supports **`env_cfg_type=yam`, `action_type=ee`, one serial environment**.
+This is a separate variant: `policy/OpenWAM` and its ARX X5 mapping are unchanged.
+No Web, simulator rollout, training, feedback collection or physical execute loop
+is included. This is not a leaderboard-ready submission. Training code remains
+in the separately maintained experiment project; no training-release date is
+promised by this adapter.
+
+## Installation
+
+The implementation is in an external OpenWAM checkout, not an editable install
+or nested submodule. `source_ref.json` fixes the **full deployment commit** and
+records the training-compatible base. The repository owner has not supplied a
+publication URL: `repository: null` intentionally prevents automatic fetching.
+Supply an already available checkout at the pinned commit, or have the owner
+publish it and explicitly update the reference. Do not use upstream `main`.
+
+Create a **new** compatible Python 3.11+ model environment using the upstream
+recipe. Never change an active training environment. Then:
+
+```bash
+PYTHON=/path/to/model-env/bin/python \
+OPENWAM_ROOT=/path/to/clean/pinned/OpenWAM \
+  bash policy/OpenWAM_YAM_C/install.sh
+```
+
+This performs noneditable installs of the explicit model source, XPolicyLab
+protocol dependencies and MuJoCo. Existing compatible resources can be reused;
+large weights stay outside Git. Every deployment checks that `openwam_root` is
+clean and at the pin, and refuses another already-imported OpenWAM copy.
+
+## Data Processing / Training
+
+Not supported here; `process_data.sh` and `train.sh` are intentionally absent.
+There is no LeRobot conversion or MCAP reader in this adapter. Use the existing
+YAMFT release, original task prompt and training camera formatter. Never
+substitute a Foundation actor or a different task. Initial task:
+`TASK-YAM-0001`, run `yam_c_ft_4tasks_20261103_mmapfix`, original instruction
+`Hit the ball with claws to score a goal`.
+
+## Checkpoint layout and configuration
+
+`model_path` points to `release.json` (or its directory); it resolves through
+XPolicyLab's shared checkpoint resolver. The relocatable manifest schema is
+specified in the model checkout's `docs/yam_deployment.md`. Formal release needs
+final `checkpoint_step_48000.safetensors` (48000 micro-steps / 6000 optimizer
+updates), saved config, normalization, tokenizer, model/completion/source
+records, and matching `committee/committee.safetensors` + `metadata.json`.
+This gate also applies to `actor_only`. Optimizer state is not deployed.
+Do not fabricate missing completion records.
+
+Copy RhOSPolicy's `configs/deployments/openwam_yam_c.example.yaml` into a local
+untracked configuration. Set explicit absolute `openwam_root`, `model_python`,
+`release`, `eef_model`, `output_dir` there. `deploy.yml` itself has no personal
+paths. `eef_model` must match the numerical training FK fixture (arm_base/grasp).
+The parent materializes both YAM robot-info registrations and single-env config.
+
+Model-specific keys in `deploy.yml`:
+
+| Key | Meaning |
+| --- | --- |
+| `openwam_root` | Clean external checkout at `source_ref.json` commit |
+| `model_path` | Local release manifest / directory with leaf resource links |
+| `eef_model` | Training-equivalent YAM MuJoCo XML |
+| `diagnostics_dir` | Full candidates, scores, selected output and timings |
+| `run` | Exact release run, not a model filename alias |
+| `mode` | `actor_only`, `C0`, or `C1-demo` |
+
+## Offline / shadow and GPU management
+
+Use RhOSPolicy's `scripts/openwam-yam doctor / serve / offline / shadow`; full
+commands, snapshot schema and deadlines are in `docs/openwam_yam_c.md` there.
+`serve` validates resources before touching gpuq, then submits **one GPU**, an
+explicit model interpreter and working directory. The workload stays foreground;
+logical `cuda:0` uses the allocation without overwriting `CUDA_VISIBLE_DEVICES`.
+
+`eval.sh` retains the standard ten-argument contract but always refuses the
+unsupported execute loop. The required split-launch script names are present,
+but intentionally use the parent CLI arguments instead of physical-GPU-ID /
+benchmark positional arguments:
+
+```bash
+export RHOSPOLICY_ROOT=/path/to/RhOSPolicy
+export CLIENT_PYTHON=/path/to/client-env/bin/python
+bash policy/OpenWAM_YAM_C/setup_eval_policy_server.sh --config /path/to/local.yaml
+bash policy/OpenWAM_YAM_C/setup_eval_env_client.sh \
+  --config /path/to/local.yaml --snapshots /path/to/acquisition-snapshots --limit 1
+```
+
+The first goes through gpuq; the second is CPU-only, read-only shadow. Neither
+starts a hardware daemon or writes joint targets. Debug simulator closed-loop
+evaluation is deliberately unavailable, not a passed test.
+
+## Contract / limitations
+
+- Standard qpos14 + three decoded **RGB** cameras; no adapter-side image decode
+  or color swap. FK → physical EEF20. Same training prompt formatter and
+  320×384 multiview layout. No ARX calibration or duplicate left/right swap.
+- Output: 32 standard dictionaries, each with `left_ee_pose`, `right_ee_pose`
+  (`xyz+wxyz`) and `*_ee_joint_state` (absolute grippers in [0,1]). Poses remain
+  in each `arm_base`, end effector `grasp`, 30 Hz. Not Pi0.5 relative EEF14.
+- C modes freeze four 32-step candidates (42–45); fixed-action video seed42;
+  C0 still computes predictions/scores and chooses0; C1-demo uses three-head
+  within-pool standardization, mean aggregation and first-index ties.
+- Action normalization corrects the experimental predictor's state-statistics
+  bug; numerical parity with that buggy predictor is **not claimed**. Real
+  actor/committee compatibility and C-group GPU parity remain release gates.
+- Reset clears observation/request/cache state but never changes fixed seeds.
+  Server identity binds the task/run/mode/resources/source/frame/frequency;
+  diagnostics are request-associated files, not a control extension.
+- Missing final artifacts block real model validation. CPU fake-model protocol
+  tests do not establish model quality, latency, hardware safety or success rate.
+
+## Checks
+
+```bash
+bash -n policy/OpenWAM_YAM_C/*.sh
+python -m py_compile policy/OpenWAM_YAM_C/model.py policy/OpenWAM_YAM_C/deploy.py
+# In RhOSPolicy, using a compatible CPU client environment and explicit model source:
+PYTHONPATH=/path/to/pinned/OpenWAM:/path/to/RhOSPolicy \
+  /path/to/client-env/bin/python -m pytest -q tests/test_openwam_yam.py
+```
+
+Model tests are `tests/yam/test_deployment.py` in the model repository. No
+checkpoint, environment, credentials, long logs or new hashes belong in Git.

@@ -63,10 +63,13 @@ def main(deploy_cfg):
         action_horizon = int(train.model.action_horizon)
         deploy_cfg.setdefault("repo_id", "1118")
     model = model_class_func(deploy_cfg)
-    attach_model_identity(model, model_identity(
+    identity = model_identity(
         deploy_cfg, checkpoint=checkpoint, action_space=action_space,
         action_horizon=action_horizon,
-    ))
+    )
+    if policy_name == "OpenWAM_YAM_C":
+        identity.update(model.deployment_identity)
+    attach_model_identity(model, identity)
     print(f"[SERVER] policy={policy_name} ready", flush=True)
 
     if protocol == "ws":

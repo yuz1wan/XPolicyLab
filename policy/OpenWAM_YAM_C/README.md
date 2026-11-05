@@ -7,14 +7,22 @@ is included. This is not a leaderboard-ready submission. Training code remains
 in the separately maintained experiment project; no training-release date is
 promised by this adapter.
 
+YAM dimensions are supplied by the parent workspace, as in the RhOSPolicy
+Pi0.5 integration. `configs/policies/xpolicylab_openwam_yam_c.yaml` declares
+`metadata.robot_action_dims`; `Workspace.materialize_policy()` applies it to an
+isolated runtime copy and generates the sibling `env_cfg/` files read by the
+shared helpers. The tracked `utils/robot/_robot_info.json` needs no YAM entry for
+this inference-only adapter. Launch through the RhOSPolicy `serve` entry below.
+
 ## Installation
 
 The implementation is in an external OpenWAM checkout, not an editable install
 or nested submodule. `source_ref.json` fixes the **full deployment commit** and
-records the training-compatible base. The repository owner has not supplied a
-publication URL: `repository: null` intentionally prevents automatic fetching.
-Supply an already available checkout at the pinned commit, or have the owner
-publish it and explicitly update the reference. Do not use upstream `main`.
+records the training-compatible base. The published model repository is
+`C-9-shen/OpenWAM_YAM`; `source_ref.json` contains its clone URL. If
+`OPENWAM_ROOT` does not exist, `install.sh` clones that repository and checks out
+the pinned commit. An existing checkout must already be clean and at that commit.
+Do not use upstream `main`.
 
 Create a **new** compatible Python 3.11+ model environment using the upstream
 recipe. Never change an active training environment. Then:
@@ -54,7 +62,10 @@ Copy RhOSPolicy's `configs/deployments/openwam_yam_c.example.yaml` into a local
 untracked configuration. Set explicit absolute `openwam_root`, `model_python`,
 `release`, `eef_model`, `output_dir` there. `deploy.yml` itself has no personal
 paths. `eef_model` must match the numerical training FK fixture (arm_base/grasp).
-The parent materializes both YAM robot-info registrations and single-env config.
+The parent copies this adapter and shared protocol helpers into its runtime,
+then applies the YAM dimension overlay and single-env config. Other policy trees
+are excluded. Client URL derives from `host`/`port`; a legacy explicit URL must
+match. The selected model interpreter retains its venv symlink.
 
 Model-specific keys in `deploy.yml`:
 
@@ -111,8 +122,13 @@ evaluation is deliberately unavailable, not a passed test.
 - Reset clears observation/request/cache state but never changes fixed seeds.
   Server identity binds the task/run/mode/resources/source/frame/frequency;
   diagnostics are request-associated files, not a control extension.
-- Missing final artifacts block real model validation. CPU fake-model protocol
-  tests do not establish model quality, latency, hardware safety or success rate.
+- TASK-YAM-0001 final actor, committee and completion records were bound on
+  2026-11-05. RhOSPolicy's local CPU doctor passed source/FK/config/statistics and
+  actor/committee metadata checks. Training provenance records the documented
+  local-resume base plus its saved uncommitted repair, rather than claiming a
+  clean final training commit. Real GPU inference and hardware validation were
+  skipped by request. CPU preflight and fake-model protocol tests do not establish
+  weight-load compatibility, model quality, latency, hardware safety or success rate.
 
 ## Checks
 

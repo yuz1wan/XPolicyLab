@@ -24,8 +24,11 @@ records the training-compatible base. The published model repository is
 the pinned commit. An existing checkout must already be clean and at that commit.
 Do not use upstream `main`.
 
-Create a **new** compatible Python 3.11+ model environment using the upstream
-recipe. Never change an active training environment. Then:
+Create a **new** compatible model environment using the upstream recipe (the
+pinned model declares Python >=3.10). Keep the RhOSPolicy client in its separate
+Python 3.11 environment. You may clone existing compatible dependencies into the
+new environment, then replace any editable OpenWAM installation with the pinned
+source. Never change an active training environment. Then:
 
 ```bash
 PYTHON=/path/to/model-env/bin/python \

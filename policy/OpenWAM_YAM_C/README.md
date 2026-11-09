@@ -57,18 +57,33 @@ XPolicyLab's shared checkpoint resolver. The relocatable manifest schema is
 specified in the model checkout's `docs/yam_deployment.md`. Formal release needs
 final `checkpoint_step_48000.safetensors` (48000 micro-steps / 6000 optimizer
 updates), saved config, normalization, tokenizer, model/completion/source
-records, and matching `committee/committee.safetensors` + `metadata.json`.
+records, and matching committee weights/provenance. Schema 1 uses the legacy
+`committee/metadata.json`. Schema 2 supports the 2026-11-09 trajectory-scaling
+head (1020 features, hidden [256,128]) and links the original scoring metadata,
+protocols, selection and completion separately; see the model bundle documentation.
 This gate also applies to `actor_only`. Optimizer state is not deployed.
 Do not fabricate missing completion records.
 
 Copy RhOSPolicy's `configs/deployments/openwam_yam_c.example.yaml` into a local
-untracked configuration. Set explicit absolute `openwam_root`, `model_python`,
-`release`, `eef_model`, `output_dir` there. `deploy.yml` itself has no personal
+untracked configuration. Like Pi0.5, the parent resolves `openwam_root`,
+`model_python`, `release`, `eef_model`, `output_dir` relative to its repository
+root, or accepts explicit absolute machine-local values. `deploy.yml` itself has no personal
 paths. `eef_model` must match the numerical training FK fixture (arm_base/grasp).
 The parent copies this adapter and shared protocol helpers into its runtime,
 then applies the YAM dimension overlay and single-env config. Other policy trees
 are excluded. Client URL derives from `host`/`port`; a legacy explicit URL must
 match. The selected model interpreter retains its venv symlink.
+
+Fill the local configuration's `resources` mapping with this machine's actor,
+head and record locations, then run the CPU-only
+`scripts/openwam-yam link-resources --config LOCAL.yaml` through the client
+interpreter. The default release is
+`checkpoints/openwam_yam/TASK-YAM-0001/release.json` in the parent workspace.
+Only leaf resources (`actor`, `committee`, individual JSON records) are linked;
+classification containers remain ordinary directories. Re-running after changing
+the local resource targets rebinds links without changing training provenance.
+The parent passes the resulting manifest to `model_path`, using the same shared
+checkpoint resolver as Pi0.5. No checkpoint storage path is hard-coded in the adapter.
 
 Model-specific keys in `deploy.yml`:
 
@@ -117,6 +132,9 @@ evaluation is deliberately unavailable, not a passed test.
 - C modes freeze four 32-step candidates (42–45); fixed-action video seed42;
   C0 still computes predictions/scores and chooses0; C1-demo uses three-head
   within-pool standardization, mean aggregation and first-index ties.
+- The trajectory-scaling head was evaluated on different video noise for the
+  same actions. Its use across actor action candidates is exploratory; report.json
+  metrics are not evidence of deployed action-ranking or robot success.
 - Fixed-action normalization preserves the experimental
   `action_inner.normalize(raw)` call, including its directional state-statistics
   behavior. The deployment-only action-statistics change was reverted to keep

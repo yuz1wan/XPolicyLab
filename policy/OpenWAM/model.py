@@ -1,4 +1,7 @@
-"""XPolicyLab adapter for the OpenWAM policy (RoboDojo dual-arm arx_x5, EE control).
+"""XPolicyLab OpenWAM adapter: RoboDojo dual-X5 and single-environment YAM EE control.
+
+YAM uses training-equivalent FK and absolute arm_base/grasp actions. The
+coordinate conversion and batch protocol described below apply to RoboDojo.
 
 Loads the OpenWAM checkpoint in-process through the standard deploy path
 (``openwam.deploy.server.build_server_from_config`` — the same construction
@@ -36,7 +39,7 @@ import numpy as np
 
 from XPolicyLab.model_template import ModelTemplate
 from XPolicyLab.utils.checkpoint_resolver import resolve_checkpoint_root
-from XPolicyLab.utils.process_data import get_robot_action_dim_info
+from XPolicyLab.utils.process_data import get_batch_size, get_robot_action_dim_info
 
 POLICY_DIR = Path(__file__).resolve().parent
 # Vendored OpenWAM source tree (weights excluded).
@@ -179,37 +182,62 @@ def _to_pil(value: Any, ctx: str):
 class Model(ModelTemplate):
     def __init__(self, model_cfg):
         self.model_cfg = dict(model_cfg)
+        self._is_yam = model_cfg.get("env_cfg_type") == "yam"
 
         action_type = self.model_cfg.get("action_type") or "ee"
         if action_type != "ee":
-            raise ValueError(f"OpenWAM RoboDojo is an EE-space policy; action_type must be 'ee', got {action_type!r}.")
+            raise ValueError(f"OpenWAM is an EE-space policy; action_type must be 'ee', got {action_type!r}.")
         env_cfg_type = self.model_cfg.get("env_cfg_type")
         if not env_cfg_type:
             raise ValueError("env_cfg_type is required for the OpenWAM adapter.")
         dim_info = get_robot_action_dim_info(env_cfg_type)
         if list(dim_info.get("arm_dim") or []) != _EXPECTED_ARM_DIMS or list(dim_info.get("ee_dim") or []) != _EXPECTED_EE_DIMS:
             raise ValueError(
-                "OpenWAM's RoboDojo checkpoint is dual-X5 only (arm_dim [6, 6], ee_dim [1, 1]); "
+                "OpenWAM requires arm_dim [6, 6], ee_dim [1, 1]; "
                 f"env_cfg_type={env_cfg_type!r} resolves to {dim_info!r}."
             )
 
         # null -> vendored copy at policy/OpenWAM/OpenWAM (X_WAM-style layout).
         self.openwam_root = _resolve_openwam_root(self.model_cfg.get("openwam_root"))
 
-        # Canonical training-side conversion + calibration (single source of truth).
-        from openwam.dataloader.robodojo_contract import arx_x5_calibration
+        if self._is_yam:
+            sys.path.insert(1, str(self.openwam_root / "third_party"))
         from openwam.dataloader.transforms.multiview import format_prompt_for_inference
-        from openwam.dataloader.utils import poses as _poses
-
-        self._poses = _poses
         self._format_prompt = format_prompt_for_inference
-        self._calibration = arx_x5_calibration()
+        if self._is_yam:
+            if get_batch_size(env_cfg_type) != 1 or _is_true(model_cfg.get("allow_dummy_policy")):
+                raise ValueError("YAM requires one environment and a real checkpoint")
+            from .yam_checkpoint import inspect_checkpoint, source_info
+            from .yam_geometry import YAMKinematics, validate_fk
+            self._contract = inspect_checkpoint(
+                _resolve_ckpt_dir(self.model_cfg), model_cfg.get("checkpoint_file"),
+                model_cfg.get("task_name"),
+            )
+            self.kinematics = YAMKinematics(model_cfg["eef_model"])
+            validate_fk(self.kinematics, model_cfg["fk_fixture"])
+            self.deployment_identity = dict(
+                self._contract, **source_info(self.openwam_root), policy_name="OpenWAM",
+                seed=int(model_cfg.get("seed", 42)),
+                denoise_steps=int(model_cfg.get("denoise_steps", 10)),
+                kinematics_model=str(Path(model_cfg["eef_model"]).resolve()),
+                fk_fixture=str(Path(model_cfg["fk_fixture"]).resolve()),
+            )
+        else:
+            from openwam.dataloader.robodojo_contract import arx_x5_calibration
+            from openwam.dataloader.utils import poses as _poses
+            self._poses = _poses
+            self._calibration = arx_x5_calibration()
 
         self.default_instruction = str(self.model_cfg.get("default_instruction") or "follow the instruction")
+        if self._is_yam:
+            self.default_instruction = self._contract["instruction"]
         replan = self.model_cfg.get("replan_steps")
         self.replan_steps = None if _is_none_like(replan) else int(replan)
         if self.replan_steps is not None and self.replan_steps <= 0:
             raise ValueError(f"replan_steps must be positive or null, got {self.replan_steps}")
+
+        if self._is_yam and self.replan_steps is not None:
+            raise ValueError("YAM returns the full checkpoint horizon; select prefixes at the client")
 
         # Per-env stored observations (keyed by env_idx, order preserved).
         self._batch: dict[int, dict] = {}
@@ -237,6 +265,15 @@ class Model(ModelTemplate):
         from openwam.deploy.server import _load_deploy_yaml, build_server_from_config
 
         deploy_cfg = _load_deploy_yaml(deploy_config)
+        if self._is_yam:
+            for key in ("num_frames", "video_num_frames", "height", "width"):
+                OmegaConf.update(deploy_cfg, "inference." + key, self._contract[key], merge=False)
+            OmegaConf.update(deploy_cfg, "dataloader.multiview", self._contract["multiview"], merge=False)
+            denoise_steps = self.deployment_identity["denoise_steps"]
+            if denoise_steps < 1:
+                raise ValueError("denoise_steps must be positive")
+            OmegaConf.update(deploy_cfg, "inference.denoise_steps", denoise_steps, merge=False)
+            OmegaConf.update(deploy_cfg, "inference.denoise_mode", "sync", merge=False)
         # Correctness-first: batch inference forbids the single-stream /
         # shape-sensitive acceleration paths. Force them off even if the yaml
         # drifts; engine.generate_batch fails fast if these were re-enabled.
@@ -246,13 +283,14 @@ class Model(ModelTemplate):
         OmegaConf.update(deploy_cfg, "inference.inference_mode", "sync", merge=False)
 
         print(f"[OpenWAM] loading checkpoint from {ckpt_dir} on {device} ...")
-        server = build_server_from_config(deploy_cfg, ckpt_dir, device=device)
+        options = {"ckpt_name": self._contract["checkpoint_file"]} if self._is_yam else {}
+        server = build_server_from_config(deploy_cfg, ckpt_dir, device=device, **options)
         server._init_policy()
         self._engine = server.engine
         self._wam_policy = server._policy  # for the binary-dim legality projection
         self._preprocessor = server._obs_preprocessor
 
-        if self.replan_steps is None:
+        if self.replan_steps is None and not self._is_yam:
             horizon = OmegaConf.select(server.cfg, "inference.inference_horizon", default=None)
             self.replan_steps = None if horizon is None else int(horizon)
 
@@ -271,6 +309,14 @@ class Model(ModelTemplate):
     # Observation: obs dict -> OpenWAM conditions (world -> base -> EEF20)
     # ------------------------------------------------------------------
     def _state_to_eef20(self, state: Mapping) -> np.ndarray:
+        if self._is_yam:
+            from .yam_geometry import qpos_to_eef20
+            keys = ("left_arm_joint_state", "left_ee_joint_state",
+                    "right_arm_joint_state", "right_ee_joint_state")
+            fields = [np.asarray(state[key], dtype=float) for key in keys]
+            if [x.shape for x in fields] != [(6,), (1,), (6,), (1,)]:
+                raise ValueError("YAM requires standard qpos14 observation fields")
+            return qpos_to_eef20(self.kinematics, np.concatenate(fields))
         missing = [k for k in ("left_ee_pose", "left_ee_joint_state", "right_ee_pose", "right_ee_joint_state") if k not in state]
         if missing:
             raise KeyError(f"obs['state'] is missing required field(s): {', '.join(missing)}")
@@ -315,6 +361,8 @@ class Model(ModelTemplate):
         instruction = _decode_instruction(
             obs.get("instruction", obs.get("task_instruction")), self.default_instruction
         )
+        if self._is_yam and instruction != self.default_instruction:
+            raise ValueError("Instruction differs from the saved training task")
         return {
             "images": images,
             "prompt": self._format_prompt(instruction),
@@ -337,6 +385,9 @@ class Model(ModelTemplate):
     # Action: EEF20 chunk (base frame) -> env-relative world ee dicts
     # ------------------------------------------------------------------
     def _eef20_chunk_to_native(self, chunk: np.ndarray) -> list[dict]:
+        if self._is_yam:
+            from .yam_geometry import eef20_to_actions, validate_eef20
+            return eef20_to_actions(validate_eef20(chunk, horizon=self._contract["action_horizon"]))
         left_pose, left_grip, right_pose, right_grip = self._poses.eef20_to_arms(np.asarray(chunk, dtype=np.float64))
         left = self._calibration["arms"]["left"]
         right = self._calibration["arms"]["right"]
@@ -377,6 +428,8 @@ class Model(ModelTemplate):
             raise ValueError("update_obs_batch received an empty observation list.")
         self._batch = {}
         self._order = []
+        if self._is_yam and len(obs_list) != 1:
+            raise ValueError("YAM supports one environment per request")
         for index, obs in enumerate(obs_list):
             env_idx = int(obs.get("env_idx", index))
             self._batch[env_idx] = self._encode_obs(obs)
@@ -408,6 +461,16 @@ class Model(ModelTemplate):
             return [self._hold_position_chunk(p) for p in payloads]
 
         conditions = [self._conditions(p) for p in payloads]
+        if self._is_yam:
+            if len(conditions) != 1:
+                raise ValueError("YAM supports serial single-environment inference")
+            condition = dict(conditions[0], seed=self.deployment_identity["seed"], denoise_mode="sync")
+            self._batch, self._order = {}, []
+            result = self._engine.generate(condition)
+            actions = result["actions"]
+            if hasattr(actions, "detach"):
+                actions = actions.detach().float().cpu().numpy()
+            return [self._eef20_chunk_to_native(np.asarray(actions))]
         result = self._engine.generate_batch(conditions)
         actions = result["actions"]
         if hasattr(actions, "cpu"):

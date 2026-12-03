@@ -67,7 +67,7 @@ def main(deploy_cfg):
         deploy_cfg, checkpoint=checkpoint, action_space=action_space,
         action_horizon=action_horizon,
     )
-    if policy_name == "OpenWAM_YAM_C":
+    if hasattr(model, "deployment_identity"):
         identity.update(model.deployment_identity)
     attach_model_identity(model, identity)
     print(f"[SERVER] policy={policy_name} ready", flush=True)

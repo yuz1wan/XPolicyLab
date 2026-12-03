@@ -103,3 +103,31 @@ bash eval.sh RoboDojo stack_bowls New_OpenWAM_RoboDojo_SFT_60k arx_x5 ee 0 0 0 \
 | `OPENWAM_ALLOW_DUMMY_POLICY` | Debug-only: skip checkpoint load and return hold-position chunks. |
 
 `eval_batch: true` stacks every running env into one `engine.generate_batch` forward. `model.py` re-forces `dit_cache` / `compile` / `decode_video` off and `inference_mode=sync`. `device: cuda` loads Wan, UMT5-XXL, and ActionDiT on GPU, matching official OpenWAM deploy.
+
+## YAM checkpoints in RhOSPolicy
+
+The same adapter supports `env_cfg_type: yam` with standard qpos14 observations and
+absolute EEF20 actions (or the saved unified80 mapping). Select an explicit
+`checkpoint_file`, compatible `openwam_root`, YAM FK model and numerical fixture;
+use one environment and `eval_batch: false`. The saved training task supplies the
+instruction and full action/video horizons. Existing ARX X5 behavior is retained.
+
+YAM-specific `deploy.yml` parameters:
+
+| Key | Default | YAM requirement |
+|---|---|---|
+| `checkpoint_file` | `null` | Required: the selected `checkpoint_step_*.safetensors` filename inside `ckpt_dir`; no automatic checkpoint fallback. |
+| `eef_model` | `null` | Required: training-compatible YAM MuJoCo FK model XML path. |
+| `fk_fixture` | `null` | Required: numerical FK fixture JSON path used to validate the model. |
+| `denoise_steps` | `10` | Positive integer controlling inference denoising steps. |
+
+The RhOSPolicy launcher fills these values from the local deployment configuration,
+with FK assets defaulting to `deployment_assets/yam_eef/model/yam_fk_minimal.xml`
+and `deployment_assets/yam_eef/fixtures/fk_cases.json`. Set `openwam_root` to the
+checkpoint-compatible source tree on the deployment machine.
+
+In a RhOSPolicy workspace, see `docs/openwam_yam.md` and
+`configs/deployments/openwam_yam.example.yaml`. `scripts/openwam` provides
+CPU inspection, a foreground service using the configured model Python environment,
+offline IK, and the shared Pi0.5 YAM shadow/guarded execution workflow. Link the whole checkpoint resource directory
+through `checkpoints/openwam_yam`; deployment paths belong in local configuration.

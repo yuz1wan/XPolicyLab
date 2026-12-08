@@ -30,6 +30,7 @@ dit_cache off, compile off, decode_video off, sync executor.
 
 from __future__ import annotations
 
+import logging
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -388,7 +389,30 @@ class Model(ModelTemplate):
     def _eef20_chunk_to_native(self, chunk: np.ndarray) -> list[dict]:
         if self._is_yam:
             from .yam_geometry import eef20_to_actions, validate_eef20
-            return eef20_to_actions(validate_eef20(chunk, horizon=self._contract["action_horizon"]))
+            values = np.array(chunk, dtype=np.float64, copy=True)
+            if values.ndim == 2 and values.shape[1] == _EEF20_DIM and len(values):
+                diagnostics = {}
+                for arm, column in (("left", 9), ("right", 19)):
+                    grips = values[:, column]
+                    finite = grips[np.isfinite(grips)]
+                    diagnostics[arm] = {
+                        "min": float(finite.min()) if len(finite) else None,
+                        "max": float(finite.max()) if len(finite) else None,
+                        "invalid_steps": np.flatnonzero(
+                            ~np.isfinite(grips) | (grips < 0) | (grips > 1)
+                        ).tolist(),
+                    }
+                if any(arm["invalid_steps"] for arm in diagnostics.values()):
+                    logging.getLogger(__name__).warning(
+                        "YAM absolute gripper diagnostics (finite min/max): "
+                        "checkpoint=%s normalization=%s left=%s right=%s",
+                        self._contract.get("checkpoint"), self._contract.get("normalization"),
+                        diagnostics["left"], diagnostics["right"],
+                    )
+                # Saturate physical grippers only; leave NaN/Inf for strict rejection.
+                if np.isfinite(values).all():
+                    values[:, [9, 19]] = np.clip(values[:, [9, 19]], 0.0, 1.0)
+            return eef20_to_actions(validate_eef20(values, horizon=self._contract["action_horizon"]))
         left_pose, left_grip, right_pose, right_grip = self._poses.eef20_to_arms(np.asarray(chunk, dtype=np.float64))
         left = self._calibration["arms"]["left"]
         right = self._calibration["arms"]["right"]

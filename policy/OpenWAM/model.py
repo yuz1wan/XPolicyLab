@@ -207,7 +207,7 @@ class Model(ModelTemplate):
         if self._is_yam:
             if get_batch_size(env_cfg_type) != 1 or _is_true(model_cfg.get("allow_dummy_policy")):
                 raise ValueError("YAM requires one environment and a real checkpoint")
-            from .yam_checkpoint import inspect_checkpoint, source_info
+            from .yam_checkpoint import deployment_metadata, inspect_checkpoint, source_info
             from .yam_geometry import YAMKinematics, validate_fk
             self._contract = inspect_checkpoint(
                 _resolve_ckpt_dir(self.model_cfg), model_cfg.get("checkpoint_file"),
@@ -216,7 +216,8 @@ class Model(ModelTemplate):
             self.kinematics = YAMKinematics(model_cfg["eef_model"])
             validate_fk(self.kinematics, model_cfg["fk_fixture"])
             self.deployment_identity = dict(
-                self._contract, **source_info(self.openwam_root), policy_name="OpenWAM",
+                self._contract, **source_info(self.openwam_root),
+                **deployment_metadata(model_cfg), policy_name="OpenWAM",
                 seed=int(model_cfg.get("seed", 42)),
                 denoise_steps=int(model_cfg.get("denoise_steps", 10)),
                 kinematics_model=str(Path(model_cfg["eef_model"]).resolve()),

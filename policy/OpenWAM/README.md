@@ -131,3 +131,18 @@ In a RhOSPolicy workspace, see `docs/openwam_yam.md` and
 CPU inspection, a foreground service using the configured model Python environment,
 offline IK, and the shared Pi0.5 YAM shadow/guarded execution workflow. Link the whole checkpoint resource directory
 through `checkpoints/openwam_yam`; deployment paths belong in local configuration.
+
+### YAM RDP identity
+
+YAM deployments may supply both `train_config_name` and `repo_id` for the actual
+training configuration and paired normalization asset version. Both must be
+nonempty strings when supplied; local-only deployments may leave both null.
+The loaded model exposes them as `train_config` and `repo_id` through the shared
+identity RPC. RDP station validation requires both. These are explicit operator
+bindings, not inferred from checkpoint names.
+
+Keep the real identity `OpenWAM / absolute_eef20` and the complete model horizon.
+The RhOSPolicy RDP station must use its absolute-EEF adapter and local IK/daemon
+limits; do not relabel EE actions as joints or Pi0.5. The first supported station
+mode is 30 Hz blocking. See the parent repository's `docs/openwam_yam.md` for
+cloud reporting, station setup and verification boundaries.

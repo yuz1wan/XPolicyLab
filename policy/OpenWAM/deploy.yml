@@ -44,3 +44,7 @@ checkpoint_file: null
 eef_model: null
 fk_fixture: null
 denoise_steps: 10
+
+# Optional RDP identity: provide both for the selected checkpoint and stats version.
+train_config_name: null
+repo_id: null

@@ -75,3 +75,14 @@ def source_info(root):
         return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
     return dict(openwam_root=str(root), model_commit=git('rev-parse', 'HEAD'),
                 model_source_dirty=bool(git('status', '--porcelain', '--untracked-files=no')))
+
+
+def deployment_metadata(config):
+    """Optional RDP binding, supplied together for the selected weight/stats version."""
+    train = config.get('train_config_name')
+    repo = config.get('repo_id')
+    if train is None and repo is None:
+        return {}
+    if any(not isinstance(value, str) or not value.strip() for value in (train, repo)):
+        raise ValueError('train_config_name and repo_id must both be nonempty strings')
+    return dict(train_config=train.strip(), repo_id=repo.strip())

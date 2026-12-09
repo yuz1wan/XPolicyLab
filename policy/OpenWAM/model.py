@@ -363,8 +363,6 @@ class Model(ModelTemplate):
         instruction = _decode_instruction(
             obs.get("instruction", obs.get("task_instruction")), self.default_instruction
         )
-        if self._is_yam and instruction != self.default_instruction:
-            raise ValueError("Instruction differs from the saved training task")
         return {
             "images": images,
             "prompt": self._format_prompt(instruction),
